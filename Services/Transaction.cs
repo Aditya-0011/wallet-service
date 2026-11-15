@@ -14,6 +14,8 @@ namespace Wallet.Services;
 
 public sealed partial class Finance
 {
+    private static readonly TimeSpan MaxExportRange = TimeSpan.FromDays(366);
+
     public override async Task<GetTransactionsResponse> GetTransactions(GetTransactionsRequest request,
         ServerCallContext context)
     {
@@ -22,7 +24,7 @@ public sealed partial class Finance
 
         var limit = int.Clamp(request.Limit, 1, 50);
         var page = int.Max(request.Page, 1);
-        var offset = (page - 1) * limit;
+        var offset = (long)(page - 1) * limit;
 
         var whereClause = "where t.userId = @p_userId";
 
@@ -43,12 +45,22 @@ public sealed partial class Finance
             parameters.Add("p_categoryId", request.CategoryId);
         }
 
-        if (request.StartDate is not null && request.EndDate is not null)
+        if (request.StartDate is not null)
         {
-            whereClause += " and t.createdAt between @p_startDate and @p_endDate";
+            whereClause += " and t.createdAt >= @p_startDate";
             parameters.Add("p_startDate", request.StartDate.ToDateTime());
+        }
+
+        if (request.EndDate is not null)
+        {
+            whereClause += " and t.createdAt <= @p_endDate";
             parameters.Add("p_endDate", request.EndDate.ToDateTime());
         }
+
+        var sortColumn = request.HasSortBy && request.SortBy == TransactionSortField.UpdatedAt
+            ? "t.updatedAt"
+            : "t.createdAt";
+        var sortDirection = request.HasSortDirection && request.SortDirection == SortDirection.Asc ? "asc" : "desc";
 
         var query = $"""
                        select
@@ -64,8 +76,8 @@ public sealed partial class Finance
                        from wallet.transaction t
                        inner join wallet.category c on t.categoryId = c.id
                        {whereClause}
-                       order by t.createdAt desc
-                       limit @p_limit offset @p_offset;                             
+                       order by {sortColumn} {sortDirection}, t.id {sortDirection}
+                       limit @p_limit offset @p_offset;
                      """;
 
         var result = await connection.QueryAsync<Models.Transaction>(
@@ -101,14 +113,14 @@ public sealed partial class Finance
         const string query = """
                              select
                                 t.id,
-                                pc.id as previousCategoryId,
-                                pc.name as previousCategoryName,
-                                pc.icon as previousCategoryIcon,
-                                pc.type as previousCategoryType,
-                                cc.id as currentCategoryId,
-                                cc.name as currentCategoryName,
-                                cc.icon as currentCategoryIcon,
-                                cc.type as currentCategoryType,
+                                coalesce(pc.id, 0) as previousCategoryId,
+                                coalesce(pc.name, 'Deleted category') as previousCategoryName,
+                                coalesce(pc.icon, '') as previousCategoryIcon,
+                                coalesce(pc.type, 0::smallint) as previousCategoryType,
+                                coalesce(cc.id, 0) as currentCategoryId,
+                                coalesce(cc.name, 'Deleted category') as currentCategoryName,
+                                coalesce(cc.icon, '') as currentCategoryIcon,
+                                coalesce(cc.type, 0::smallint) as currentCategoryType,
                                 t.previousDescription,
                                 t.currentDescription,
                                 t.previousAmount,
@@ -170,7 +182,8 @@ public sealed partial class Finance
         return outcode switch
         {
             -1 => new SimpleResponse { Message = "Transaction created successfully!" },
-            1 => throw new RpcException(new Status(StatusCode.NotFound, "Category not found")),
+            4 => throw new RpcException(new Status(StatusCode.InvalidArgument, "Amount must be greater than 0 with at most 2 decimal places")),
+            5 => throw new RpcException(new Status(StatusCode.NotFound, "Category not found")),
             _ => throw DatabaseError(outcode)
         };
     }
@@ -193,6 +206,8 @@ public sealed partial class Finance
         {
             -1 => new SimpleResponse { Message = "Transaction updated successfully!" },
             1 => throw new RpcException(new Status(StatusCode.NotFound, "Transaction not found")),
+            4 => throw new RpcException(new Status(StatusCode.InvalidArgument, "Amount must be greater than 0 with at most 2 decimal places")),
+            5 => throw new RpcException(new Status(StatusCode.NotFound, "Category not found")),
             _ => throw DatabaseError(outcode)
         };
     }
@@ -219,12 +234,22 @@ public sealed partial class Finance
     public override async Task<ExportTransactionsResponse> ExportTransactions(ExportTransactionsRequest request,
         ServerCallContext context)
     {
+        if (request.StartDate is null || request.EndDate is null)
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Start and end dates are required"));
+
+        var range = request.EndDate.ToDateTime() - request.StartDate.ToDateTime();
+        if (range < TimeSpan.Zero)
+            throw new RpcException(new Status(StatusCode.InvalidArgument,
+                "End date must be after or equal to start date"));
+        if (range > MaxExportRange)
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Export range can be at most 366 days"));
+
         using var cts = context.CreateTimeout(options);
         await using var connection = await dataSource.OpenConnectionAsync(cts.Token);
 
         const string query = """
-                             select 
-                                 t.id, t.description, t.amount, 
+                             select
+                                 t.id, t.description, t.amount,
                                  c.name as categoryName, c.type as categoryType, 
                                  t.createdAt, t.updatedAt,
                                  coalesce(
@@ -236,8 +261,8 @@ public sealed partial class Finance
                                              'previousAmount', tu.previousAmount,
                                              'currentAmount', tu.currentAmount,
                                              'updateDate', tu.createdAt,
-                                             'previousCategoryName', pc.name,
-                                             'currentCategoryName', cc.name
+                                             'previousCategoryName', coalesce(pc.name, 'Deleted category'),
+                                             'currentCategoryName', coalesce(cc.name, 'Deleted category')
                                          ) order by tu.createdAt desc
                                      ) filter (where tu.transactionId is not null), '[]'::jsonb
                                  ) as updates
@@ -334,7 +359,7 @@ public sealed partial class Finance
 
         return new ExportTransactionsResponse
         {
-            FileData = ByteString.CopyFrom(memoryStream.ToArray()),
+            FileData = UnsafeByteOperations.UnsafeWrap(memoryStream.GetBuffer().AsMemory(0, (int)memoryStream.Length)),
             FileName = $"transactions_export_{DateTime.UtcNow:yyyyMMdd_HHmmss}.xlsx",
             ContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         };

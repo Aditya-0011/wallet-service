@@ -49,6 +49,7 @@ public sealed partial class Finance(NpgsqlDataSource dataSource, ServiceOptions 
         {
             -1 => new SimpleResponse { Message = "Category created successfully!" },
             0 => throw new RpcException(new Status(StatusCode.AlreadyExists, "Category already exists")),
+            4 => throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid category type")),
             _ => throw DatabaseError(outcode)
         };
     }
@@ -69,7 +70,8 @@ public sealed partial class Finance(NpgsqlDataSource dataSource, ServiceOptions 
             0 => throw new RpcException(new Status(StatusCode.AlreadyExists, "Category already exists")),
             1 => throw new RpcException(new Status(StatusCode.NotFound, "Category not found")),
             3 => throw new RpcException(new Status(StatusCode.FailedPrecondition,
-                "Unable to update category, please delete transactions related to this category")),
+                "Unable to change the category type while transactions or their history use this category")),
+            4 => throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid category type")),
             _ => throw DatabaseError(outcode)
         };
     }

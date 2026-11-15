@@ -1,3 +1,4 @@
+using System.Web;
 using Npgsql;
 
 namespace Wallet.Db;
@@ -23,15 +24,12 @@ public static class PostgresSetup
             {
                 Host = uri.Host,
                 Port = uri.IsDefaultPort ? 5432 : uri.Port,
-                Database = uri.AbsolutePath.TrimStart('/'),
+                Database = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/')),
                 Username = userInfo.Length > 0 ? Uri.UnescapeDataString(userInfo[0]) : string.Empty,
                 Password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : string.Empty
             };
-            
-            if (uri.Query.Contains("sslmode=disable", StringComparison.OrdinalIgnoreCase))
-                builder.SslMode = SslMode.Disable;
-            else if (uri.Query.Contains("sslmode=require", StringComparison.OrdinalIgnoreCase))
-                builder.SslMode = SslMode.Require;
+
+            ApplyQuery(builder, uri.Query);
 
             finalConnectionString = builder.ConnectionString;
         }
@@ -49,5 +47,56 @@ public static class PostgresSetup
 
         var dataSource = dataSourceBuilder.Build();
         services.AddSingleton(dataSource);
+    }
+
+    private static void ApplyQuery(NpgsqlConnectionStringBuilder builder, string query)
+    {
+        var parameters = HttpUtility.ParseQueryString(query);
+
+        foreach (var key in parameters.AllKeys)
+        {
+            if (string.IsNullOrEmpty(key)) continue;
+
+            var value = parameters[key] ?? string.Empty;
+
+            switch (key.ToLowerInvariant())
+            {
+                case "sslmode":
+                    if (!Enum.TryParse<SslMode>(value.Replace("-", ""), ignoreCase: true, out var sslMode) ||
+                        !Enum.IsDefined(sslMode))
+                        throw new InvalidOperationException($"POSTGRES_URL has an unsupported sslmode '{value}'");
+                    builder.SslMode = sslMode;
+                    break;
+                case "sslrootcert":
+                    builder.RootCertificate = value;
+                    break;
+                case "sslcert":
+                    builder.SslCertificate = value;
+                    break;
+                case "sslkey":
+                    builder.SslKey = value;
+                    break;
+                case "channel_binding":
+                    if (!Enum.TryParse<ChannelBinding>(value, ignoreCase: true, out var channelBinding) ||
+                        !Enum.IsDefined(channelBinding))
+                        throw new InvalidOperationException(
+                            $"POSTGRES_URL has an unsupported channel_binding '{value}'");
+                    builder.ChannelBinding = channelBinding;
+                    break;
+                case "application_name":
+                    builder.ApplicationName = value;
+                    break;
+                case "connect_timeout":
+                    if (!int.TryParse(value, out var timeout) || timeout < 0)
+                        throw new InvalidOperationException("POSTGRES_URL has an invalid connect_timeout");
+                    builder.Timeout = timeout;
+                    break;
+                case "options":
+                    builder.Options = value;
+                    break;
+                default:
+                    throw new InvalidOperationException($"POSTGRES_URL has an unsupported query parameter '{key}'");
+            }
+        }
     }
 }

@@ -16,7 +16,7 @@ This section explains the technologies and physical layout of the service.
 
 - **Framework**: Built on .NET 10 Web SDK with `Grpc.AspNetCore` for the RPC server
 - **Database driver**: Direct PostgreSQL interactions via `Npgsql` and `Dapper`
-- **Validation**: Incoming RPC requests are validated using `ProtoValidate`
+- **Validation**: Incoming RPC requests are validated using `ProtoValidate`, except category requests, which use the custom `CategoryValidator` (name up to 100 characters, icon up to 20 emoji characters, matching the database columns)
 - **Logging**: Idiomatic structured logging via ASP.NET Core ILogger
 
 ### Project structure
@@ -37,12 +37,29 @@ This section outlines the capabilities of the wallet service.
 - **Automated validation**: Real-time payload validation via a gRPC interceptor to reject invalid requests early.
 - **Relational integrity**: Uses PostgreSQL stored procedures to safely handle complex financial writes and consistency checks.
 - **Graceful shutdown**: Safely drains active connections and closes database pools on OS signals.
+- **Transaction listing**: Filters by type, category and an optional start and/or end date (each applied on its own). `sort_by` (`created_at` or `updated_at`) and `sort_direction` (`asc` or `desc`) are optional; when they are absent or unspecified the list is ordered by `created_at` descending.
+- **Export**: Writes an `.xlsx` workbook (transactions plus edit history) for a date range of at most 366 days.
+- **Categories**: A category can always be renamed or given a new icon. Changing its type is refused while any transaction or edit-history row uses it. Deleting is refused while transactions use it, but allowed when only edit history refers to it; that history then shows "Deleted category".
 
 ## Database security
 
 - Operates strictly under its own isolated `wallet` schema of the shared `infra` database
 - Connects using the `wallet_service` database role, which does **not** have direct `INSERT`, `UPDATE`, or `DELETE` permissions on tables
 - All complex writes and balance updates are handled safely via strictly defined database functions
+- `CHECK` constraints keep amounts above zero and category types at 1 (income) or 2 (expense); there are no foreign keys, linked rows are handled inside the functions
+
+### Database setup
+
+Run the files in `Sql/` as the schema owner, in this order:
+
+1. `master.sql`: creates the `wallet_service` role and the `wallet` schema. Replace the placeholder password before running it, or change it afterwards with `alter role wallet_service with password '...'`
+2. `user.sql`
+3. `category.sql`
+4. `transaction.sql`
+
+`edit_category` reads `wallet.transaction` and `wallet.transaction_update` at runtime, so all four files must be applied before the service starts. Re-running a file is safe: tables and indexes use `if not exists` and functions are re-created.
+
+`wallet.reconcile_user(user_id)` recomputes a user's all-time, month and week totals from `wallet.transaction` and returns whether they had drifted. It is not granted to `wallet_service`; run it by hand as the schema owner.
 
 ## Getting started
 
@@ -60,7 +77,7 @@ Export these variables directly in your shell environment:
 
 | Variable | Description | Required |
 | :--- | :--- | :---: |
-| `POSTGRES_URL` | Connection string for the PostgreSQL database | **Yes** |
+| `POSTGRES_URL` | Connection string for the PostgreSQL database. A `postgres://` URL accepts the query parameters `sslmode` (`disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`), `sslrootcert`, `sslcert`, `sslkey`, `channel_binding`, `application_name`, `connect_timeout` and `options`; any other parameter or value stops startup | **Yes** |
 | `PORT` | The port on which the gRPC server will listen (Default: `7297`) | No |
 | `INTERNAL_BIND_IP` | Private IP to listen on (the address the gateway dials). No default | **Yes** |
 | `INTERNAL_AUTH_TOKEN` | Shared secret (32+ chars) the gateway must send as `authorization: Bearer <token>`. Same value on every service and the gateway | **Yes** |

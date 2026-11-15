@@ -6,14 +6,18 @@ WORKDIR /src
 
 COPY ["wallet.csproj", "./"]
 
+RUN dotnet nuget add source "https://nuget.pkg.github.com/Aditya-0011/index.json" -n github
+
 RUN --mount=type=secret,id=GITHUB_TOKEN \
     --mount=type=cache,id=nuget,target=/root/.nuget/packages \
-    dotnet nuget add source "https://nuget.pkg.github.com/Aditya-0011/index.json" -n github -u Aditya-0011 -p $(cat /run/secrets/GITHUB_TOKEN) --store-password-in-clear-text && \
+    NuGetPackageSourceCredentials_github="Username=Aditya-0011;Password=$(cat /run/secrets/GITHUB_TOKEN)" \
     dotnet restore "wallet.csproj" -a $TARGETARCH
 
 COPY . .
 
-RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
+RUN --mount=type=secret,id=GITHUB_TOKEN \
+    --mount=type=cache,id=nuget,target=/root/.nuget/packages \
+    NuGetPackageSourceCredentials_github="Username=Aditya-0011;Password=$(cat /run/secrets/GITHUB_TOKEN)" \
     dotnet publish "wallet.csproj" -c $BUILD_CONFIGURATION -a $TARGETARCH \
     --self-contained \
     -p:PublishTrimmed=true \

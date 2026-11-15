@@ -19,8 +19,8 @@ public sealed class CategoryValidator : IRequestValidator
     private static IEnumerable<string> Common(int userId, string name, string icon, CategoryType type)
     {
         if (userId <= 0) yield return "user_id must be greater than 0";
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 255) yield return "name length must be between 1 and 255";
-        if (string.IsNullOrWhiteSpace(icon) || icon.Length > 255) yield return "icon length must be between 1 and 255";
+        if (string.IsNullOrWhiteSpace(name) || name.EnumerateRunes().Count() > 100) yield return "name length must be between 1 and 100";
+        if (string.IsNullOrWhiteSpace(icon) || icon.EnumerateRunes().Count() > 20) yield return "icon length must be between 1 and 20";
         else if (!IsValidIcon(icon)) yield return "icon does not match pattern";
         if (!Enum.IsDefined(type) || type == CategoryType.Unspecified) yield return "type must be a defined enum value";
     }

@@ -9,32 +9,10 @@
         2: Db Error
 
         3: Child records exists
-*/
 
-/*
-    create table if not exists wallet.user (
-        id int primary key,
-        allIncome numeric(15, 2),
-        allExpense numeric(15, 2),
-        monthIncome numeric(15, 2),
-        monthExpense numeric(15, 2),
-        weekIncome numeric(15, 2),
-        weekExpense numeric(15, 2),
-        updatedAt timestamptz default now()
-    );
-*/
+        4: Invalid argument
 
-/*
-    create table if not exists wallet.category(
-        id int generated always as identity primary key,
-        userId int not null,
-        name varchar(100) not null,
-        icon varchar(20) not null,
-        type smallint not null,
-        createdAt timestamptz default now(),
-        updatedAt timestamptz default now(),
-        unique(userId, icon, type)
-    );
+        5: Related record not found
 */
 
 create table if not exists wallet.transaction(
@@ -42,12 +20,13 @@ create table if not exists wallet.transaction(
     userId int not null,
     categoryId int not null,
     description varchar(255) not null,
-    amount numeric(15,2) not null,
+    amount numeric(15,2) not null constraint chk_wallet_transaction_amount_pos check (amount > 0),
     createdAt timestamptz default now(),
     updatedAt timestamptz default now()
 );
 create index if not exists idx_wallet_transaction_userId_categoryId_createdAt on wallet.transaction(userId, categoryId, createdAt desc);
 create index if not exists idx_wallet_transaction_userId_createdAt on wallet.transaction(userId, createdAt desc);
+create index if not exists idx_wallet_transaction_userId_updatedAt on wallet.transaction(userId, updatedAt desc);
 
 create table if not exists wallet.transaction_update(
     id int generated always as identity primary key,
@@ -57,8 +36,8 @@ create table if not exists wallet.transaction_update(
     currentCategoryId int not null,
     previousDescription varchar(255) not null,
     currentDescription varchar(255) not null,
-    previousAmount numeric(15,2) not null,
-    currentAmount numeric(15,2) not null,
+    previousAmount numeric(15,2) not null constraint chk_wallet_transaction_update_previous_amount_pos check (previousAmount > 0),
+    currentAmount numeric(15,2) not null constraint chk_wallet_transaction_update_current_amount_pos check (currentAmount > 0),
     createdAt timestamptz default now()
 );
 create index if not exists idx_wallet_transaction_updates_transactionId_userId on wallet.transaction_update(transactionId, userId);
@@ -84,10 +63,16 @@ declare
     i_current_month_start timestamptz;
     i_current_week_start timestamptz;
     i_account_updated_at timestamptz;
+    i_now timestamptz;
 
     i_reset_month boolean := false;
     i_reset_week boolean := false;
 begin
+    if p_amount is null or p_amount <= 0 or p_amount <> round(p_amount, 2) then
+        outcode := 4;
+        return;
+    end if;
+
     insert into wallet.user(id, allIncome, allExpense, monthIncome, monthExpense, weekIncome, weekExpense)
     values(p_userId, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00)
     on conflict (id) do nothing;
@@ -98,14 +83,16 @@ begin
         return;
     end if;
 
+    i_now := clock_timestamp();
+
     select type into i_category_type from wallet.category where id = p_categoryId and userId = p_userId for share;
     if not found then
-        outcode := 1;
+        outcode := 5;
         return;
     end if;
 
-    i_current_month_start := date_trunc('month', now(), 'Asia/Kolkata');
-    i_current_week_start := date_trunc('week', now(), 'Asia/Kolkata');
+    i_current_month_start := date_trunc('month', i_now, 'Asia/Kolkata');
+    i_current_week_start := date_trunc('week', i_now, 'Asia/Kolkata');
 
     if i_account_updated_at < i_current_month_start then
         i_reset_month := true;
@@ -132,7 +119,7 @@ begin
             categoryId = p_categoryId,
             description = p_description,
             amount = p_amount,
-            updatedAt = now()
+            updatedAt = i_now
         where id = p_id and userId = p_userId;
 
         insert into wallet.transaction_update(
@@ -143,7 +130,8 @@ begin
             previousDescription,
             currentDescription,
             previousAmount,
-            currentAmount
+            currentAmount,
+            createdAt
         )
         values(
             p_id,
@@ -153,7 +141,8 @@ begin
             i_old_description,
             p_description,
             i_old_amount,
-            p_amount
+            p_amount,
+            i_now
         );
 
         update wallet.user set
@@ -192,16 +181,16 @@ begin
                     + case when i_category_type = 2 and i_new_createdAt >= i_current_week_start then p_amount else 0 end
             end,
 
-            updatedAt = now()
+            updatedAt = i_now
         where id = p_userId;
 
         outcode := -1;
 
     else
-        i_new_createdAt := now();
+        i_new_createdAt := i_now;
 
-        insert into wallet.transaction(userId, categoryId, description, amount)
-        values(p_userId, p_categoryId, p_description, p_amount);
+        insert into wallet.transaction(userId, categoryId, description, amount, createdAt, updatedAt)
+        values(p_userId, p_categoryId, p_description, p_amount, i_now, i_now);
 
         update wallet.user set
             allIncome = allIncome + case when i_category_type = 1 then p_amount else 0 end,
@@ -225,7 +214,7 @@ begin
                 else weekExpense + case when i_category_type = 2 and i_new_createdAt >= i_current_week_start then p_amount else 0 end
             end,
 
-            updatedAt = now()
+            updatedAt = i_now
         where id = p_userId;
 
         outcode := -1;
@@ -253,6 +242,7 @@ declare
     i_current_month_start timestamptz;
     i_current_week_start timestamptz;
     i_account_updated_at timestamptz;
+    i_now timestamptz;
 
     i_reset_month boolean := false;
     i_reset_week boolean := false;
@@ -263,8 +253,10 @@ begin
         return;
     end if;
 
-    i_current_month_start := date_trunc('month', now(), 'Asia/Kolkata');
-    i_current_week_start := date_trunc('week', now(), 'Asia/Kolkata');
+    i_now := clock_timestamp();
+
+    i_current_month_start := date_trunc('month', i_now, 'Asia/Kolkata');
+    i_current_week_start := date_trunc('week', i_now, 'Asia/Kolkata');
 
     if i_account_updated_at < i_current_month_start then
         i_reset_month := true;
@@ -310,7 +302,7 @@ begin
             else weekExpense - case when i_category_type = 2 and i_createdAt >= i_current_week_start then i_amount else 0 end
         end,
 
-        updatedAt = now()
+        updatedAt = i_now
     where id = p_userId;
 
     outcode := -1;
@@ -318,6 +310,67 @@ exception
     when others then 
         raise warning 'DB Error: %', sqlerrm;
         outcode := 2;
+end;
+$$ language plpgsql security definer set search_path = '';
+
+create or replace function wallet.reconcile_user(
+    in p_userId int,
+    out changed boolean
+)as
+$$
+declare
+    i_now timestamptz;
+    i_current_month_start timestamptz;
+    i_current_week_start timestamptz;
+
+    i_all_income numeric(15, 2);
+    i_all_expense numeric(15, 2);
+    i_month_income numeric(15, 2);
+    i_month_expense numeric(15, 2);
+    i_week_income numeric(15, 2);
+    i_week_expense numeric(15, 2);
+begin
+    perform 1 from wallet.user where id = p_userId for update;
+    if not found then
+        changed := false;
+        return;
+    end if;
+
+    i_now := clock_timestamp();
+    i_current_month_start := date_trunc('month', i_now, 'Asia/Kolkata');
+    i_current_week_start := date_trunc('week', i_now, 'Asia/Kolkata');
+
+    select
+        coalesce(sum(t.amount) filter (where c.type = 1), 0),
+        coalesce(sum(t.amount) filter (where c.type = 2), 0),
+        coalesce(sum(t.amount) filter (where c.type = 1 and t.createdAt >= i_current_month_start), 0),
+        coalesce(sum(t.amount) filter (where c.type = 2 and t.createdAt >= i_current_month_start), 0),
+        coalesce(sum(t.amount) filter (where c.type = 1 and t.createdAt >= i_current_week_start), 0),
+        coalesce(sum(t.amount) filter (where c.type = 2 and t.createdAt >= i_current_week_start), 0)
+    into i_all_income, i_all_expense, i_month_income, i_month_expense, i_week_income, i_week_expense
+    from wallet.transaction t
+    join wallet.category c on t.categoryId = c.id
+    where t.userId = p_userId;
+
+    update wallet.user set
+        allIncome = i_all_income,
+        allExpense = i_all_expense,
+        monthIncome = i_month_income,
+        monthExpense = i_month_expense,
+        weekIncome = i_week_income,
+        weekExpense = i_week_expense,
+        updatedAt = i_now
+    where id = p_userId
+      and (
+        allIncome is distinct from i_all_income
+        or allExpense is distinct from i_all_expense
+        or (case when updatedAt >= i_current_month_start then monthIncome else 0 end) is distinct from i_month_income
+        or (case when updatedAt >= i_current_month_start then monthExpense else 0 end) is distinct from i_month_expense
+        or (case when updatedAt >= i_current_week_start then weekIncome else 0 end) is distinct from i_week_income
+        or (case when updatedAt >= i_current_week_start then weekExpense else 0 end) is distinct from i_week_expense
+      );
+
+    changed := found;
 end;
 $$ language plpgsql security definer set search_path = '';
 
@@ -329,7 +382,8 @@ grant select on table wallet.transaction_update to wallet_service;
 
 revoke execute on function
     wallet.edit_transaction(int, int, int, varchar, numeric),
-    wallet.delete_transaction(int, int)
+    wallet.delete_transaction(int, int),
+    wallet.reconcile_user(int)
 from public;
 
 grant execute on function
