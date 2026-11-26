@@ -13,14 +13,14 @@
 
 create table if not exists wallet.user (
     id int primary key,
-    allIncome numeric(15, 2),
-    allExpense numeric(15, 2),
-    monthIncome numeric(15, 2),
-    monthExpense numeric(15, 2),
-    weekIncome numeric(15, 2),
-    weekExpense numeric(15, 2),
-    startDate timestamptz default now(),
-    updatedAt timestamptz default now()
+    allIncome numeric(15, 2) not null default 0,
+    allExpense numeric(15, 2) not null default 0,
+    monthIncome numeric(15, 2) not null default 0,
+    monthExpense numeric(15, 2) not null default 0,
+    weekIncome numeric(15, 2) not null default 0,
+    weekExpense numeric(15, 2) not null default 0,
+    startDate timestamptz not null default now(),
+    updatedAt timestamptz not null default now()
 );
 
 create or replace function wallet.initiate_user(
@@ -74,15 +74,60 @@ as $$
     where u.id = p_id;
 $$ language sql stable security definer set search_path = '';
 
-revoke insert, update, delete on table wallet.user from wallet_service;
-grant select on table wallet.user to wallet_service;
+create or replace function wallet.delete_user_data(
+    in p_userId int,
+    out outcode smallint
+)
+as
+$$
+begin
+    perform 1 from wallet.user where id = p_userId for update;
+    perform 1 from wallet.category where userId = p_userId order by id for update;
+
+    delete from wallet.transaction_update
+    where userId = p_userId
+       or transactionId in (select id from wallet.transaction where userId = p_userId);
+    delete from wallet.transaction where userId = p_userId;
+    delete from wallet.category where userId = p_userId;
+    delete from wallet.user where id = p_userId;
+
+    outcode := -1;
+
+exception
+    when others then
+        raise warning 'DB Error: %', sqlerrm;
+        outcode := 2;
+end;
+$$ language plpgsql security definer set search_path = '';
+
+create or replace function wallet.list_user_ids()
+returns table (userId int)
+as $$
+begin
+    return query
+    select u.id from wallet.user u
+    union
+    select c.userId from wallet.category c
+    union
+    select t.userId from wallet.transaction t
+    union
+    select tu.userId from wallet.transaction_update tu
+    order by 1;
+end;
+$$ language plpgsql stable security definer set search_path = '';
+
+revoke all on table wallet.user from wallet_service;
 
 revoke execute on function
     wallet.initiate_user(int),
-    wallet.get_summary(int)
+    wallet.get_summary(int),
+    wallet.delete_user_data(int),
+    wallet.list_user_ids()
 from public;
 
 grant execute on function
     wallet.initiate_user(int),
-    wallet.get_summary(int)
+    wallet.get_summary(int),
+    wallet.delete_user_data(int),
+    wallet.list_user_ids()
 to wallet_service;

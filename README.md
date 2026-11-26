@@ -36,6 +36,7 @@ This section outlines the capabilities of the wallet service.
 - **High-performance API**: Concurrent gRPC server built with modern .NET.
 - **Automated validation**: Real-time payload validation via a gRPC interceptor to reject invalid requests early.
 - **Relational integrity**: Uses PostgreSQL stored procedures to safely handle complex financial writes and consistency checks.
+- **User purge**: `UserDataService.PurgeUser` deletes all of a user's categories, transactions, update history and totals, and `ListUserIds` feeds the Console orphan report. Both are called only by the gateway.
 - **Graceful shutdown**: Safely drains active connections and closes database pools on OS signals.
 - **Transaction listing**: Filters by type, category and an optional start and/or end date (each applied on its own). `sort_by` (`created_at` or `updated_at`) and `sort_direction` (`asc` or `desc`) are optional; when they are absent or unspecified the list is ordered by `created_at` descending.
 - **Export**: Writes an `.xlsx` workbook (transactions plus edit history) for a date range of at most 366 days.

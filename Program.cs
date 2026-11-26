@@ -19,6 +19,7 @@ app.Logger.LogInformation(
 
 app.MapGrpcService<User>();
 app.MapGrpcService<Finance>();
+app.MapGrpcService<UserData>();
 app.MapGrpcxHealth();
 
 app.Run();

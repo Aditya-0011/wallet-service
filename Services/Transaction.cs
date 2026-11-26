@@ -53,7 +53,7 @@ public sealed partial class Finance
 
         if (request.EndDate is not null)
         {
-            whereClause += " and t.createdAt <= @p_endDate";
+            whereClause += " and t.createdAt < @p_endDate + interval '1 millisecond'";
             parameters.Add("p_endDate", request.EndDate.ToDateTime());
         }
 
@@ -272,7 +272,7 @@ public sealed partial class Finance
                              left join wallet.category pc on tu.previousCategoryId = pc.id
                              left join wallet.category cc on tu.currentCategoryId = cc.id
                              where t.userId = @p_userId 
-                               and t.createdAt >= @p_startDate and t.createdAt <= @p_endDate
+                               and t.createdAt >= @p_startDate and t.createdAt < @p_endDate + interval '1 millisecond'
                              group by t.id, c.id
                              order by t.createdAt desc;
                              """;

@@ -19,8 +19,8 @@ create table if not exists wallet.category(
     name varchar(100) not null,
     icon varchar(20) not null,
     type smallint not null constraint chk_wallet_category_type check (type in (1, 2)),
-    createdAt timestamptz default now(),
-    updatedAt timestamptz default now(),
+    createdAt timestamptz not null default now(),
+    updatedAt timestamptz not null default now(),
     unique(userId, icon, type)
 );
 create index if not exists idx_wallet_category_userId_updatedAt on wallet.category(userId, updatedAt);

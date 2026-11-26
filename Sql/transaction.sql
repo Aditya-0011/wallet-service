@@ -21,12 +21,12 @@ create table if not exists wallet.transaction(
     categoryId int not null,
     description varchar(255) not null,
     amount numeric(15,2) not null constraint chk_wallet_transaction_amount_pos check (amount > 0),
-    createdAt timestamptz default now(),
-    updatedAt timestamptz default now()
+    createdAt timestamptz not null default now(),
+    updatedAt timestamptz not null default now()
 );
 create index if not exists idx_wallet_transaction_userId_categoryId_createdAt on wallet.transaction(userId, categoryId, createdAt desc);
-create index if not exists idx_wallet_transaction_userId_createdAt on wallet.transaction(userId, createdAt desc);
-create index if not exists idx_wallet_transaction_userId_updatedAt on wallet.transaction(userId, updatedAt desc);
+create index if not exists idx_wallet_transaction_userId_createdAt_id on wallet.transaction(userId, createdAt desc, id desc);
+create index if not exists idx_wallet_transaction_userId_updatedAt_id on wallet.transaction(userId, updatedAt desc, id desc);
 
 create table if not exists wallet.transaction_update(
     id int generated always as identity primary key,
@@ -38,9 +38,11 @@ create table if not exists wallet.transaction_update(
     currentDescription varchar(255) not null,
     previousAmount numeric(15,2) not null constraint chk_wallet_transaction_update_previous_amount_pos check (previousAmount > 0),
     currentAmount numeric(15,2) not null constraint chk_wallet_transaction_update_current_amount_pos check (currentAmount > 0),
-    createdAt timestamptz default now()
+    createdAt timestamptz not null default now()
 );
 create index if not exists idx_wallet_transaction_updates_transactionId_userId on wallet.transaction_update(transactionId, userId);
+create index if not exists idx_wallet_transaction_update_userId_previousCategoryId on wallet.transaction_update(userId, previousCategoryId);
+create index if not exists idx_wallet_transaction_update_userId_currentCategoryId on wallet.transaction_update(userId, currentCategoryId);
 
 create or replace function wallet.edit_transaction(
     in p_id int,
@@ -107,7 +109,7 @@ begin
         into i_old_amount, i_old_description, i_old_createdAt, i_old_cataegory_id, i_old_category_type
         from wallet.transaction t1 join wallet.category t2 
         on t1.categoryId = t2.id 
-        where t1.id = p_id and t1.userId = p_userId for update;
+        where t1.id = p_id and t1.userId = p_userId for update of t1;
         if not found then
             outcode := 1;
             return;
@@ -270,7 +272,7 @@ begin
     into i_amount, i_createdAt, i_category_type
     from wallet.transaction t1 join wallet.category t2 
     on t1.categoryId = t2.id 
-    where t1.id = p_id and t1.userId = p_userId for update;
+    where t1.id = p_id and t1.userId = p_userId for update of t1;
     if not found then
         outcode := 1;
         return;
