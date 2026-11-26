@@ -24,6 +24,7 @@ This section explains the technologies and physical layout of the service.
 - `Services/`: gRPC service implementations
 - `Db/`: Database connection and pooling configurations
 - `Models/`: Internal data models
+- `Observability/`: Prometheus gRPC interceptor and the loopback `/metrics` endpoint
 - `Validation/`: Category request validation (plugged into `Contracts.Grpcx`, which provides server setup, interceptors and health checks)
 - `Sql/`: Schema definitions, stored procedures, and role grants
 - `Program.cs`: Application entrypoint and dependency wiring
@@ -84,6 +85,7 @@ Export these variables directly in your shell environment:
 | `INTERNAL_AUTH_TOKEN` | Shared secret (32+ chars) the gateway must send as `authorization: Bearer <token>`. Same value on every service and the gateway | **Yes** |
 | `INTERNAL_TLS_CERT` / `INTERNAL_TLS_KEY` | PEM certificate and key; enables TLS on the gRPC listener when both are set | No |
 | `RPC_TIMEOUT_MS` | Upper bound per RPC (default `5000`). A shorter deadline sent by the gateway wins | No |
+| `METRICS_ADDR` | `ip:port` of the separate plain-HTTP Kestrel endpoint that serves Prometheus `/metrics` (gRPC counts and latency by service, method and code, plus process and .NET metrics), scraped by the local Alloy. The gRPC port never serves it. Default `127.0.0.1:9297`; keep it on loopback, it has no authentication | No |
 
 ### Running locally
 
