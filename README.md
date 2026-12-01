@@ -1,6 +1,6 @@
 # Wallet service
 
-The core financial engine for managing balances and transactions.
+The backend for a personal income and expense tracker.
 
 [![.NET Version](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square&logo=dotnet)](https://dotnet.microsoft.com/)
 [![gRPC](https://img.shields.io/badge/gRPC-API-244c5a?style=flat-square&logo=grpc)](https://grpc.io/)
@@ -8,7 +8,7 @@ The core financial engine for managing balances and transactions.
 
 ## Overview
 
-The wallet service operates as the financial backend for the platform. It models and manages user wallets, transaction histories, and balances. It orchestrates complex financial operations purely through locked-down PostgreSQL stored procedures to guarantee ACID compliance and absolute consistency.
+The wallet service is the backend for a personal income and expense tracker, not an accounting or double-entry bookkeeping system. It records each user's income and expenses in categories, keeps running totals (all time, this month, this week), remembers every edit, and exports transactions. It orchestrates complex financial operations purely through locked-down PostgreSQL stored procedures to guarantee ACID compliance and absolute consistency.
 
 ## Architecture
 
