@@ -21,9 +21,11 @@ This section explains the technologies and physical layout of the service.
 
 ### Project structure
 
-- `Services/`: gRPC service implementations
+- `Services/`: gRPC service implementations (`Category`, `Transaction`, `User`, and `UserData` for the gateway-only purge and orphan listing)
 - `Db/`: Database connection and pooling configurations
 - `Models/`: Internal data models
+- `Extensions/`: Date and decimal helpers
+- `Utils/`: Source-generated JSON serializer context
 - `Observability/`: Prometheus gRPC interceptor and the loopback `/metrics` endpoint
 - `Validation/`: Category request validation (plugged into `Contracts.Grpcx`, which provides server setup, interceptors and health checks)
 - `Sql/`: Schema definitions, stored procedures, and role grants
@@ -75,7 +77,7 @@ This section explains how to run the wallet service locally.
 
 ### Configuration
 
-Export these variables directly in your shell environment:
+Export these variables directly in your shell environment (see `.env.sample`; production passes the same keys with `--env-file`):
 
 | Variable | Description | Required |
 | :--- | :--- | :---: |
@@ -103,4 +105,4 @@ dotnet watch run
 
 ## Deployment
 
-The service is containerized and leverages a manually triggered GitHub Actions workflow (`.github/workflows/main.yml`, `workflow_dispatch`) for builds and deployment to a remote VM using Podman.
+The service is containerized and leverages a manually triggered GitHub Actions workflow (`.github/workflows/main.yml`, `workflow_dispatch`) for builds and deployment to a remote VM using Podman. The container runs with `--restart always`, so the rootless `podman-restart` user service (with linger enabled, see `DEPLOYMENT.md`) brings it back after a reboot.
