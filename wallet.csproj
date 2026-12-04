@@ -27,7 +27,7 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(UseLocalContracts)' != 'true'">
-    <PackageReference Include="Contracts" Version="1.0.95" />
+    <PackageReference Include="Contracts" Version="1.0.96" />
   </ItemGroup>
 
 </Project>
