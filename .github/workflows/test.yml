@@ -1,7 +1,6 @@
 name: Test Wallet Service
 
 on:
-  push:
   workflow_call:
 
 permissions:
