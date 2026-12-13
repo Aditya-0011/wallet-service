@@ -4,6 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Tests/**</DefaultItemExcludes>
     <LocalContractsProject>$(MSBuildThisFileDirectory)../../Contracts/contracts/csharp/Contracts.csproj</LocalContractsProject>
     <UseLocalContracts Condition="'$(UseLocalContracts)' == '' and '$(CI)' != 'true' and Exists('$(LocalContractsProject)')">true</UseLocalContracts>
   </PropertyGroup>
@@ -27,7 +28,7 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(UseLocalContracts)' != 'true'">
-    <PackageReference Include="Contracts" Version="1.0.96" />
+    <PackageReference Include="Contracts" Version="1.0.97" />
   </ItemGroup>
 
 </Project>

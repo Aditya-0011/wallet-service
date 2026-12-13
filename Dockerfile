@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0.403-alpine3.24 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0.405-alpine3.25 AS build
 ARG BUILD_CONFIGURATION=Release
 ARG TARGETARCH
 
@@ -25,7 +25,7 @@ RUN --mount=type=secret,id=GITHUB_TOKEN \
     -p:InvariantGlobalization=true \
     -o /app/publish
 
-FROM mcr.microsoft.com/dotnet/runtime-deps:10.0.14-alpine3.24 AS final
+FROM mcr.microsoft.com/dotnet/runtime-deps:10.0.16-alpine3.25 AS final
 RUN apk add --no-cache tzdata
 WORKDIR /app
 

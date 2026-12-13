@@ -1,0 +1,74 @@
+name: Test Wallet Service
+
+on:
+  push:
+  workflow_call:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: infra
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d infra"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+
+    env:
+      WALLET_TEST_POSTGRES_URL: postgres://postgres:test@127.0.0.1:5432/infra?sslmode=disable
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore packages
+        env:
+          NUGET_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cat > "$RUNNER_TEMP/nuget.config" <<'CONFIG'
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+              <add key="github" value="https://nuget.pkg.github.com/Aditya-0011/index.json" />
+            </packageSources>
+            <packageSourceMapping>
+              <packageSource key="nuget.org">
+                <package pattern="*" />
+              </packageSource>
+              <packageSource key="github">
+                <package pattern="Contracts" />
+              </packageSource>
+            </packageSourceMapping>
+            <packageSourceCredentials>
+              <github>
+                <add key="Username" value="Aditya-0011" />
+                <add key="ClearTextPassword" value="%NUGET_TOKEN%" />
+              </github>
+            </packageSourceCredentials>
+          </configuration>
+          CONFIG
+          dotnet restore Tests --configfile "$RUNNER_TEMP/nuget.config"
+
+      - name: Run integration tests
+        run: dotnet run --project Tests --no-restore -- -failSkips

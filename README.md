@@ -12,7 +12,7 @@ The wallet service is the backend for a personal income and expense tracker, not
 
 ## Architecture
 
-This section explains the technologies and physical layout of the service.
+This section explains the technologies and physical layout of the wallet service.
 
 - **Framework**: Built on .NET 10 Web SDK with `Grpc.AspNetCore` for the RPC server
 - **Database driver**: Direct PostgreSQL interactions via `Npgsql` and `Dapper`
@@ -29,6 +29,7 @@ This section explains the technologies and physical layout of the service.
 - `Observability/`: Prometheus gRPC interceptor and the loopback `/metrics` endpoint
 - `Validation/`: Category request validation (plugged into `Contracts.Grpcx`, which provides server setup, interceptors and health checks)
 - `Sql/`: Schema definitions, stored procedures, and role grants
+- `Tests/`: Integration tests for the stored functions and handlers (xUnit), left out of the service build and the container image
 - `Program.cs`: Application entrypoint and dependency wiring
 - `wallet.csproj`: Dependency management
 
@@ -47,23 +48,11 @@ This section outlines the capabilities of the wallet service.
 
 ## Database security
 
-- Operates strictly under its own isolated `wallet` schema of the shared `infra` database
+- Operates strictly under the `wallet` schema of the shared `infra` database
 - Connects using the `wallet_service` database role, which does **not** have direct `INSERT`, `UPDATE`, or `DELETE` permissions on tables
-- All complex writes and balance updates are handled safely via strictly defined database functions
-- `CHECK` constraints keep amounts above zero and category types at 1 (income) or 2 (expense); there are no foreign keys, linked rows are handled inside the functions
-
-### Database setup
-
-Run the files in `Sql/` as the schema owner, in this order:
-
-1. `master.sql`: creates the `wallet_service` role and the `wallet` schema. Replace the placeholder password before running it, or change it afterwards with `alter role wallet_service with password '...'`
-2. `user.sql`
-3. `category.sql`
-4. `transaction.sql`
-
-`edit_category` reads `wallet.transaction` and `wallet.transaction_update` at runtime, so all four files must be applied before the service starts. Re-running a file is safe: tables and indexes use `if not exists` and functions are re-created.
-
-`wallet.reconcile_user(user_id)` recomputes a user's all-time, month and week totals from `wallet.transaction` and returns whether they had drifted. It is not granted to `wallet_service`; run it by hand as the schema owner.
+- All writes go through `security definer` database functions that return an `outcode`
+- No foreign keys; the functions check and clean up linked rows
+- `CHECK` constraints keep amounts above zero and category types at 1 (income) or 2 (expense)
 
 ## Getting started
 
@@ -74,6 +63,23 @@ This section explains how to run the wallet service locally.
 - .NET 10 SDK
 - PostgreSQL 18+ database instance
 - Protocol buffer compilation tools if modifying definitions
+
+### Database setup
+
+The scripts in `Sql/` assume a PostgreSQL 18 database named `infra`. Create the database, then run the scripts as the database owner in this order:
+
+```bash
+createdb infra
+for f in master user category transaction; do
+  psql -d infra -v ON_ERROR_STOP=1 -1 -f Sql/$f.sql
+done
+```
+
+They set up a new server. Re-running them is safe (tables and indexes use `if not exists`, and functions and grants are re-created), but it doesn't change existing tables: an existing database is changed only through one-off scripts.
+
+The `wallet_service` role is created with a placeholder password, so set a real one with `alter role wallet_service password '…';`.
+
+`wallet.reconcile_user(user_id)` recomputes a user's all-time, month and week totals from `wallet.transaction` and returns whether they had drifted. It is not granted to `wallet_service`; run it by hand as the schema owner.
 
 ### Configuration
 
@@ -103,6 +109,18 @@ To watch for file changes and automatically rebuild and restart the server:
 dotnet watch run
 ```
 
+## Testing
+
+The stored functions have integration tests in `Tests/`. They call the real handlers as the restricted `wallet_service` role, so a missing grant fails them too. They need a disposable PostgreSQL 18 database named `infra` and a superuser connection string, and they drop and re-create the `wallet` schema:
+
+```bash
+WALLET_TEST_POSTGRES_URL="postgres://postgres:<password>@127.0.0.1:5432/infra?sslmode=disable" dotnet run --project Tests
+```
+
+Never point them at a real database. Without the variable they are skipped.
+
 ## Deployment
 
-The service is containerized and leverages a manually triggered GitHub Actions workflow (`.github/workflows/main.yml`, `workflow_dispatch`) for builds and deployment to a remote VM using Podman. The container runs with `--restart always`, so the rootless `podman-restart` user service (with linger enabled, see `DEPLOYMENT.md`) brings it back after a reboot.
+The tests run in GitHub Actions on every push (`.github/workflows/test.yml`), against a fresh PostgreSQL 18. The deploy workflow runs them first and stops if they fail.
+
+The service is containerized and deployed by a manually triggered GitHub Actions workflow (`.github/workflows/main.yml`, `workflow_dispatch`), which builds the image and runs it with Podman on the applications box. The deploy step checks the box's SSH host key against the `VM_SSH_FINGERPRINT` repository secret (the SHA256 fingerprint `ssh-keygen -lf` prints for the box's ECDSA host key, or RSA, then Ed25519, if it has none) and also needs `VM_IP`, `VM_USER`, `VM_KEY` and `PAT_TOKEN`. The container runs with `--restart always`, so the rootless `podman-restart` user service brings it back after a reboot. That needs a one-time setup on the box: `sudo loginctl enable-linger <user>` and `systemctl --user enable --now podman-restart.service`.

@@ -20,6 +20,7 @@ README.md
 .gitignore
 .gitattributes
 Sql/
+Tests/
 Properties/launchSettings.json
 *.log
 nuget.config
