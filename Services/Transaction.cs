@@ -1,8 +1,8 @@
 using Grpc.Core;
 using System.Data;
-using System.Text.Json;
 using Google.Protobuf;
 using Dapper;
+using Npgsql;
 using SpreadCheetah;
 using Contracts.Wallet;
 using Wallet.Extensions;
@@ -14,6 +14,7 @@ namespace Wallet.Services;
 
 public sealed partial class Finance
 {
+    private const string ExportContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     private static readonly TimeSpan MaxExportRange = TimeSpan.FromDays(366);
 
     public override async Task<GetTransactionsResponse> GetTransactions(GetTransactionsRequest request,
@@ -24,13 +25,13 @@ public sealed partial class Finance
 
         var limit = int.Clamp(request.Limit, 1, 50);
         var page = int.Max(request.Page, 1);
-        var offset = (long)(page - 1) * limit;
+        var offset = request.After is null ? (long)(page - 1) * limit : 0;
 
         var whereClause = "where t.userId = @p_userId";
 
         var parameters = new DynamicParameters();
         parameters.Add("p_userId", request.UserId);
-        parameters.Add("p_limit", limit);
+        parameters.Add("p_limit", limit + 1);
         parameters.Add("p_offset", offset);
 
         if (request.HasType)
@@ -62,6 +63,13 @@ public sealed partial class Finance
             : "t.createdAt";
         var sortDirection = request.HasSortDirection && request.SortDirection == SortDirection.Asc ? "asc" : "desc";
 
+        if (request.After is not null)
+        {
+            whereClause += $" and ({sortColumn}, t.id) {(sortDirection == "asc" ? ">" : "<")} (@p_afterValue, @p_afterId)";
+            parameters.Add("p_afterValue", request.After.Value.ToDateTime());
+            parameters.Add("p_afterId", request.After.Id);
+        }
+
         var query = $"""
                        select
                            t.id,
@@ -80,11 +88,22 @@ public sealed partial class Finance
                        limit @p_limit offset @p_offset;
                      """;
 
-        var result = await connection.QueryAsync<Models.Transaction>(
-            new CommandDefinition(query, parameters, cancellationToken: cts.Token));
+        var rows = (await connection.QueryAsync<Models.Transaction>(
+            new CommandDefinition(query, parameters, cancellationToken: cts.Token))).AsList();
 
         GetTransactionsResponse response = new();
-        response.Transactions.AddRange(result.Select(x => new Contracts.Wallet.Transaction
+        if (rows.Count > limit)
+        {
+            rows.RemoveAt(limit);
+            var last = rows[^1];
+            response.NextCursor = new TransactionCursor
+            {
+                Value = (sortColumn == "t.updatedAt" ? last.UpdatedAt : last.CreatedAt).ToGrpcTimestamp(),
+                Id = last.Id
+            };
+        }
+
+        response.Transactions.AddRange(rows.Select(x => new Contracts.Wallet.Transaction
         {
             Id = x.Id,
             Description = x.Description,
@@ -230,9 +249,49 @@ public sealed partial class Finance
         };
     }
 
-
     public override async Task<ExportTransactionsResponse> ExportTransactions(ExportTransactionsRequest request,
         ServerCallContext context)
+    {
+        CheckExportRange(request);
+        using var cts = context.CreateTimeout(options);
+        using var memoryStream = new MemoryStream();
+        await WriteExport(memoryStream, request, cts.Token);
+
+        return new ExportTransactionsResponse
+        {
+            FileData = UnsafeByteOperations.UnsafeWrap(memoryStream.GetBuffer().AsMemory(0, (int)memoryStream.Length)),
+            FileName = ExportFileName(),
+            ContentType = ExportContentType
+        };
+    }
+
+    public override async Task StreamTransactionsExport(ExportTransactionsRequest request,
+        IServerStreamWriter<ExportTransactionsChunk> responseStream, ServerCallContext context)
+    {
+        CheckExportRange(request);
+        using var cts = context.CreateTimeout(options);
+
+        var first = true;
+        await using var stream = new ChunkStream(async (data, cancellationToken) =>
+        {
+            var chunk = new ExportTransactionsChunk { Data = ByteString.CopyFrom(data.Span) };
+            if (first)
+            {
+                chunk.FileName = ExportFileName();
+                chunk.ContentType = ExportContentType;
+                first = false;
+            }
+
+            await responseStream.WriteAsync(chunk, cancellationToken);
+        });
+
+        await WriteExport(stream, request, cts.Token);
+        await stream.SendPendingAsync(cts.Token);
+    }
+
+    private static string ExportFileName() => $"transactions_export_{DateTime.UtcNow:yyyyMMdd_HHmmss}.xlsx";
+
+    private static void CheckExportRange(ExportTransactionsRequest request)
     {
         if (request.StartDate is null || request.EndDate is null)
             throw new RpcException(new Status(StatusCode.InvalidArgument, "Start and end dates are required"));
@@ -243,68 +302,47 @@ public sealed partial class Finance
                 "End date must be after or equal to start date"));
         if (range > MaxExportRange)
             throw new RpcException(new Status(StatusCode.InvalidArgument, "Export range can be at most 366 days"));
+    }
 
-        using var cts = context.CreateTimeout(options);
-        await using var connection = await dataSource.OpenConnectionAsync(cts.Token);
+    private async Task WriteExport(Stream output, ExportTransactionsRequest request, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var snapshot =
+            await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
+        await using var spreadsheet =
+            await Spreadsheet.CreateNewAsync(output, cancellationToken: cancellationToken);
 
-        const string query = """
-                             select
-                                 t.id, t.description, t.amount,
-                                 c.name as categoryName, c.type as categoryType, 
-                                 t.createdAt, t.updatedAt,
-                                 coalesce(
-                                     jsonb_agg(
-                                         jsonb_build_object(
-                                             'transactionId', tu.transactionId,
-                                             'previousDescription', tu.previousDescription,
-                                             'currentDescription', tu.currentDescription,
-                                             'previousAmount', tu.previousAmount,
-                                             'currentAmount', tu.currentAmount,
-                                             'updateDate', tu.createdAt,
-                                             'previousCategoryName', coalesce(pc.name, 'Deleted category'),
-                                             'currentCategoryName', coalesce(cc.name, 'Deleted category')
-                                         ) order by tu.createdAt desc
-                                     ) filter (where tu.transactionId is not null), '[]'::jsonb
-                                 ) as updates
-                             from wallet.transaction t
-                             inner join wallet.category c on t.categoryId = c.id
-                             left join wallet.transaction_update tu on t.id = tu.transactionId
-                             left join wallet.category pc on tu.previousCategoryId = pc.id
-                             left join wallet.category cc on tu.currentCategoryId = cc.id
-                             where t.userId = @p_userId 
-                               and t.createdAt >= @p_startDate and t.createdAt < @p_endDate + interval '1 millisecond'
-                             group by t.id, c.id
-                             order by t.createdAt desc;
-                             """;
+        var indianTz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
 
-        await using var cmd = connection.CreateCommand();
-        cmd.CommandText = query;
-        cmd.Parameters.AddWithValue("p_userId", request.UserId);
-        cmd.Parameters.AddWithValue("p_startDate", request.StartDate.ToDateTime());
-        cmd.Parameters.AddWithValue("p_endDate", request.EndDate.ToDateTime());
+        await spreadsheet.StartWorksheetAsync("Transactions", token: cancellationToken);
+        await spreadsheet.AddRowAsync(
+        [
+            new DataCell("Id"),
+            new DataCell("Description"),
+            new DataCell("Amount"),
+            new DataCell("Category"),
+            new DataCell("Type"),
+            new DataCell("Created At"),
+            new DataCell("Updated At")
+        ], cancellationToken);
 
-        await using var reader = await cmd.ExecuteReaderAsync(CommandBehavior.SequentialAccess, cts.Token);
+        const string transactionsQuery = """
+                                         select
+                                             t.id, t.description, t.amount,
+                                             c.name, c.type,
+                                             t.createdAt, t.updatedAt
+                                         from wallet.transaction t
+                                         inner join wallet.category c on t.categoryId = c.id
+                                         where t.userId = @p_userId
+                                           and t.createdAt >= @p_startDate and t.createdAt < @p_endDate + interval '1 millisecond'
+                                         order by t.createdAt desc, t.id desc;
+                                         """;
 
-        using var memoryStream = new MemoryStream();
-        await using (var spreadsheet =
-                     await Spreadsheet.CreateNewAsync(memoryStream, cancellationToken: cts.Token))
+        await using (var command = ExportCommand(connection, transactionsQuery, request))
+        await using (var reader = await command.ExecuteReaderAsync(CommandBehavior.SequentialAccess, cancellationToken))
         {
-            await spreadsheet.StartWorksheetAsync("Transactions", token: cts.Token);
             var cells = new DataCell[7];
-            cells[0] = new DataCell("Id");
-            cells[1] = new DataCell("Description");
-            cells[2] = new DataCell("Amount");
-            cells[3] = new DataCell("Category");
-            cells[4] = new DataCell("Type");
-            cells[5] = new DataCell("Created At");
-            cells[6] = new DataCell("Updated At");
-            await spreadsheet.AddRowAsync(cells, cts.Token);
-
-            var allUpdates = new List<TransactionUpdateHistoryRow>();
-
-            var indianTz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
-
-            while (await reader.ReadAsync(cts.Token))
+            while (await reader.ReadAsync(cancellationToken))
             {
                 cells[0] = new DataCell(reader.GetInt32(0));
                 cells[1] = new DataCell(reader.GetString(1));
@@ -313,55 +351,69 @@ public sealed partial class Finance
                 cells[4] = new DataCell(reader.GetInt16(4) == 1 ? "Income" : "Expense");
                 cells[5] = new DataCell(TimeZoneInfo.ConvertTimeFromUtc(reader.GetDateTime(5), indianTz));
                 cells[6] = new DataCell(TimeZoneInfo.ConvertTimeFromUtc(reader.GetDateTime(6), indianTz));
-                await spreadsheet.AddRowAsync(cells, cts.Token);
-
-                var jsonString = reader.GetString(7);
-                if (jsonString == "[]") continue;
-                var updates = JsonSerializer.Deserialize(jsonString, WalletJsonSerializerContext.Default.ListTransactionUpdateHistoryRow);
-                if (updates != null)
-                {
-                    allUpdates.AddRange(updates);
-                }
+                await spreadsheet.AddRowAsync(cells, cancellationToken);
             }
-
-            await spreadsheet.StartWorksheetAsync("History", token: cts.Token);
-
-            var historyCells = new DataCell[8];
-            historyCells[0] = new DataCell("Transaction Id");
-            historyCells[1] = new DataCell("Previous Description");
-            historyCells[2] = new DataCell("Current Description");
-            historyCells[3] = new DataCell("Previous Amount");
-            historyCells[4] = new DataCell("Current Amount");
-            historyCells[5] = new DataCell("Update Date");
-            historyCells[6] = new DataCell("Previous Category");
-            historyCells[7] = new DataCell("Current Category");
-            await spreadsheet.AddRowAsync(historyCells, cts.Token);
-
-            foreach (var update in allUpdates)
-            {
-                historyCells[0] = new DataCell(update.TransactionId);
-                historyCells[1] = new DataCell(update.PreviousDescription);
-                historyCells[2] = new DataCell(update.CurrentDescription);
-                historyCells[3] = new DataCell((double)update.PreviousAmount);
-                historyCells[4] = new DataCell((double)update.CurrentAmount);
-                historyCells[5] = new DataCell(TimeZoneInfo.ConvertTime(update.UpdateDate.UtcDateTime, indianTz));
-                historyCells[6] = new DataCell(string.IsNullOrEmpty(update.PreviousCategoryName)
-                    ? ""
-                    : update.PreviousCategoryName);
-                historyCells[7] = new DataCell(string.IsNullOrEmpty(update.CurrentCategoryName)
-                    ? ""
-                    : update.CurrentCategoryName);
-                await spreadsheet.AddRowAsync(historyCells, cts.Token);
-            }
-
-            await spreadsheet.FinishAsync(cts.Token);
         }
 
-        return new ExportTransactionsResponse
+        await spreadsheet.StartWorksheetAsync("History", token: cancellationToken);
+        await spreadsheet.AddRowAsync(
+        [
+            new DataCell("Transaction Id"),
+            new DataCell("Previous Description"),
+            new DataCell("Current Description"),
+            new DataCell("Previous Amount"),
+            new DataCell("Current Amount"),
+            new DataCell("Update Date"),
+            new DataCell("Previous Category"),
+            new DataCell("Current Category")
+        ], cancellationToken);
+
+        const string historyQuery = """
+                                    select
+                                        tu.transactionId,
+                                        tu.previousDescription, tu.currentDescription,
+                                        tu.previousAmount, tu.currentAmount,
+                                        tu.createdAt,
+                                        coalesce(pc.name, 'Deleted category'),
+                                        coalesce(cc.name, 'Deleted category')
+                                    from wallet.transaction t
+                                    inner join wallet.transaction_update tu on t.id = tu.transactionId
+                                    left join wallet.category pc on tu.previousCategoryId = pc.id
+                                    left join wallet.category cc on tu.currentCategoryId = cc.id
+                                    where t.userId = @p_userId
+                                      and t.createdAt >= @p_startDate and t.createdAt < @p_endDate + interval '1 millisecond'
+                                    order by t.createdAt desc, t.id desc, tu.createdAt desc, tu.id desc;
+                                    """;
+
+        await using (var command = ExportCommand(connection, historyQuery, request))
+        await using (var reader = await command.ExecuteReaderAsync(CommandBehavior.SequentialAccess, cancellationToken))
         {
-            FileData = UnsafeByteOperations.UnsafeWrap(memoryStream.GetBuffer().AsMemory(0, (int)memoryStream.Length)),
-            FileName = $"transactions_export_{DateTime.UtcNow:yyyyMMdd_HHmmss}.xlsx",
-            ContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        };
+            var cells = new DataCell[8];
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                cells[0] = new DataCell(reader.GetInt32(0));
+                cells[1] = new DataCell(reader.GetString(1));
+                cells[2] = new DataCell(reader.GetString(2));
+                cells[3] = new DataCell((double)reader.GetDecimal(3));
+                cells[4] = new DataCell((double)reader.GetDecimal(4));
+                cells[5] = new DataCell(TimeZoneInfo.ConvertTimeFromUtc(reader.GetDateTime(5), indianTz));
+                cells[6] = new DataCell(reader.GetString(6));
+                cells[7] = new DataCell(reader.GetString(7));
+                await spreadsheet.AddRowAsync(cells, cancellationToken);
+            }
+        }
+
+        await spreadsheet.FinishAsync(cancellationToken);
+    }
+
+    private static NpgsqlCommand ExportCommand(NpgsqlConnection connection, string query,
+        ExportTransactionsRequest request)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = query;
+        command.Parameters.AddWithValue("p_userId", request.UserId);
+        command.Parameters.AddWithValue("p_startDate", request.StartDate.ToDateTime());
+        command.Parameters.AddWithValue("p_endDate", request.EndDate.ToDateTime());
+        return command;
     }
 }

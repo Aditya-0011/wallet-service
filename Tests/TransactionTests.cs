@@ -207,6 +207,46 @@ public sealed class TransactionTests : WalletDatabase
         Assert.Equal(ids[0], (await List(x => x.SortDirection = SortDirection.Asc))[0]);
     }
 
+    [Theory]
+    [InlineData(TransactionSortField.CreatedAt, SortDirection.Desc)]
+    [InlineData(TransactionSortField.CreatedAt, SortDirection.Asc)]
+    [InlineData(TransactionSortField.UpdatedAt, SortDirection.Desc)]
+    [InlineData(TransactionSortField.UpdatedAt, SortDirection.Asc)]
+    public async Task CursorVisitsEveryTransactionOnce(TransactionSortField field, SortDirection direction)
+    {
+        var (income, _) = await Categories(1);
+        for (var i = 0; i < 7; i++) await AddTransaction(1, income, i + 1);
+        await Execute("""
+                      update wallet.transaction set createdAt = date_trunc('day', now()) - interval '1.000001 seconds' * (id / 3),
+                                                    updatedAt = date_trunc('day', now()) - interval '1.000001 seconds' * (id / 4);
+                      """);
+
+        var request = new GetTransactionsRequest
+            { UserId = 1, Limit = 50, Page = 1, SortBy = field, SortDirection = direction };
+        var all = await Finance.GetTransactions(request, Context);
+        Assert.Null(all.NextCursor);
+        Assert.Equal(7, all.Transactions.Count);
+
+        foreach (var limit in new[] { 1, 2, 7 })
+        {
+            request.Limit = limit;
+            request.After = null;
+            request.Page = 1;
+            var seen = new List<int>();
+            GetTransactionsResponse page;
+            do
+            {
+                page = await Finance.GetTransactions(request, Context);
+                Assert.InRange(page.Transactions.Count, 1, limit);
+                seen.AddRange(page.Transactions.Select(x => x.Id));
+                request.After = page.NextCursor;
+                request.Page++;
+            } while (page.NextCursor is not null);
+
+            Assert.Equal(all.Transactions.Select(x => x.Id), seen);
+        }
+    }
+
     [Fact]
     public async Task ExportContainsTransactionsAndHistory()
     {
@@ -214,22 +254,68 @@ public sealed class TransactionTests : WalletDatabase
         var transaction = await AddTransaction(1, income, 10m, "Before edit");
         await EditTransaction(1, transaction, income, 20m, "After edit");
 
-        var export = await Finance.ExportTransactions(new ExportTransactionsRequest
+        var request = new ExportTransactionsRequest
         {
             UserId = 1,
             StartDate = Timestamp.FromDateTime(DateTime.UtcNow.AddDays(-1)),
             EndDate = Timestamp.FromDateTime(DateTime.UtcNow.AddDays(1))
-        }, Context);
+        };
 
-        using var archive = new ZipArchive(new MemoryStream(export.FileData.ToByteArray()));
-        string Sheet(int number)
+        var export = await Finance.ExportTransactions(request, Context);
+        var writer = new ChunkWriter();
+        await Finance.StreamTransactionsExport(request, writer, Context);
+        Assert.EndsWith(".xlsx", Assert.Single(writer.Chunks).FileName);
+
+        foreach (var file in new[] { export.FileData.ToByteArray(), writer.File })
         {
-            using var reader = new StreamReader(archive.GetEntry($"xl/worksheets/sheet{number}.xml")!.Open());
-            return reader.ReadToEnd();
+            Assert.Contains("After edit", Sheet(file, 1));
+            Assert.DoesNotContain("Before edit", Sheet(file, 1));
+            Assert.Contains("Before edit", Sheet(file, 2));
+        }
+    }
+
+    [Fact]
+    public async Task LargeExportArrivesInSmallChunks()
+    {
+        var (income, _) = await Categories(1);
+        await Execute("""
+                      insert into wallet.transaction(userId, categoryId, description, amount)
+                      select 1, @income, md5(g::text) || md5((g * 7)::text), g from generate_series(1, 10000) g;
+                      """, new { income });
+
+        var writer = new ChunkWriter();
+        await Finance.StreamTransactionsExport(new ExportTransactionsRequest
+        {
+            UserId = 1,
+            StartDate = Timestamp.FromDateTime(DateTime.UtcNow.AddDays(-1)),
+            EndDate = Timestamp.FromDateTime(DateTime.UtcNow.AddDays(1))
+        }, writer, Context);
+
+        Assert.True(writer.Chunks.Count > 3);
+        Assert.All(writer.Chunks, x => Assert.InRange(x.Data.Length, 1, 256 * 1024));
+        Assert.Equal(10001, Sheet(writer.File, 1).Split("<row").Length - 1);
+    }
+
+    private static string Sheet(byte[] file, int number)
+    {
+        using var archive = new ZipArchive(new MemoryStream(file));
+        using var reader = new StreamReader(archive.GetEntry($"xl/worksheets/sheet{number}.xml")!.Open());
+        return reader.ReadToEnd();
+    }
+
+    private sealed class ChunkWriter : IServerStreamWriter<ExportTransactionsChunk>
+    {
+        public List<ExportTransactionsChunk> Chunks { get; } = [];
+        public byte[] File => Chunks.SelectMany(x => x.Data).ToArray();
+        public WriteOptions? WriteOptions { get; set; }
+
+        public Task WriteAsync(ExportTransactionsChunk message)
+        {
+            Chunks.Add(message);
+            return Task.CompletedTask;
         }
 
-        Assert.Contains("After edit", Sheet(1));
-        Assert.DoesNotContain("Before edit", Sheet(1));
-        Assert.Contains("Before edit", Sheet(2));
+        public Task WriteAsync(ExportTransactionsChunk message, CancellationToken cancellationToken) =>
+            WriteAsync(message);
     }
 }

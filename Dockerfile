@@ -23,6 +23,7 @@ RUN --mount=type=secret,id=GITHUB_TOKEN \
     -p:PublishTrimmed=true \
     -p:TrimMode=partial \
     -p:InvariantGlobalization=true \
+    -p:PublishReadyToRun=true \
     -o /app/publish
 
 FROM mcr.microsoft.com/dotnet/runtime-deps:10.0.16-alpine3.25 AS final

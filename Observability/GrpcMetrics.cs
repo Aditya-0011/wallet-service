@@ -29,12 +29,12 @@ public static class GrpcMetrics
 
     internal static readonly Counter Handled = Metrics.CreateCounter(
         "grpc_server_handled_total",
-        "Unary RPCs completed on the server, by service, method and status code.",
+        "RPCs completed on the server, by service, method and status code.",
         new CounterConfiguration { LabelNames = ["grpc_service", "grpc_method", "grpc_code"] });
 
     internal static readonly Histogram Handling = Metrics.CreateHistogram(
         "grpc_server_handling_seconds",
-        "Time the server took to handle unary RPCs, by service and method.",
+        "Time the server took to handle RPCs, by service and method.",
         new HistogramConfiguration { LabelNames = ["grpc_service", "grpc_method"], Buckets = LatencyBuckets });
 
     public static MetricsOptions AddGrpcMetrics(this WebApplicationBuilder builder)
@@ -98,14 +98,28 @@ public sealed class GrpcMetricsInterceptor : Interceptor
     public override async Task<TResponse> UnaryServerHandler<TRequest, TResponse>(
         TRequest request,
         ServerCallContext context,
-        UnaryServerMethod<TRequest, TResponse> continuation)
+        UnaryServerMethod<TRequest, TResponse> continuation) =>
+        await Run(context, () => continuation(request, context));
+
+    public override async Task ServerStreamingServerHandler<TRequest, TResponse>(
+        TRequest request,
+        IServerStreamWriter<TResponse> responseStream,
+        ServerCallContext context,
+        ServerStreamingServerMethod<TRequest, TResponse> continuation) =>
+        await Run(context, async () =>
+        {
+            await continuation(request, responseStream, context);
+            return true;
+        });
+
+    private static async Task<TResult> Run<TResult>(ServerCallContext context, Func<Task<TResult>> call)
     {
         var started = Stopwatch.GetTimestamp();
         var code = StatusCode.OK;
 
         try
         {
-            return await continuation(request, context);
+            return await call();
         }
         catch (RpcException ex)
         {

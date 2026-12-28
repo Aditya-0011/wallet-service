@@ -25,7 +25,7 @@ This section explains the technologies and physical layout of the wallet service
 - `Db/`: Database connection and pooling configurations
 - `Models/`: Internal data models
 - `Extensions/`: Date and decimal helpers
-- `Utils/`: Source-generated JSON serializer context
+- `Utils/`: Stream that sends exports in 64 KB chunks
 - `Observability/`: Prometheus gRPC interceptor and the loopback `/metrics` endpoint
 - `Validation/`: Category request validation (plugged into `Contracts.Grpcx`, which provides server setup, interceptors and health checks)
 - `Sql/`: Schema definitions, stored procedures, and role grants
@@ -42,8 +42,8 @@ This section outlines the capabilities of the wallet service.
 - **Relational integrity**: Uses PostgreSQL stored procedures to safely handle complex financial writes and consistency checks.
 - **User purge**: `UserDataService.PurgeUser` deletes all of a user's categories, transactions, update history and totals, and `ListUserIds` feeds the Console orphan report. Both are called only by the gateway.
 - **Graceful shutdown**: Safely drains active connections and closes database pools on OS signals.
-- **Transaction listing**: Filters by type, category and an optional start and/or end date (each applied on its own). `sort_by` (`created_at` or `updated_at`) and `sort_direction` (`asc` or `desc`) are optional; when they are absent or unspecified the list is ordered by `created_at` descending.
-- **Export**: Writes an `.xlsx` workbook (transactions plus edit history) for a date range of at most 366 days.
+- **Transaction listing**: Filters by type, category and an optional start and/or end date (each applied on its own). `sort_by` (`created_at` or `updated_at`) and `sort_direction` (`asc` or `desc`) are optional; when they are absent or unspecified the list is ordered by `created_at` descending. When there are more rows, the response has a `next_cursor`; send it back as `after` to get the next page. Page numbers still work.
+- **Export**: Writes an `.xlsx` workbook (transactions plus edit history) for a date range of at most 366 days. `StreamTransactionsExport` sends it in chunks while it is being written; `ExportTransactions` returns it in one message and is kept for older gateways.
 - **Categories**: A category can always be renamed or given a new icon. Changing its type is refused while any transaction or edit-history row uses it. Deleting is refused while transactions use it, but allowed when only edit history refers to it; that history then shows "Deleted category".
 
 ## Database security
