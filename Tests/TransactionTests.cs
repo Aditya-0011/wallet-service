@@ -261,17 +261,13 @@ public sealed class TransactionTests : WalletDatabase
             EndDate = Timestamp.FromDateTime(DateTime.UtcNow.AddDays(1))
         };
 
-        var export = await Finance.ExportTransactions(request, Context);
         var writer = new ChunkWriter();
         await Finance.StreamTransactionsExport(request, writer, Context);
         Assert.EndsWith(".xlsx", Assert.Single(writer.Chunks).FileName);
 
-        foreach (var file in new[] { export.FileData.ToByteArray(), writer.File })
-        {
-            Assert.Contains("After edit", Sheet(file, 1));
-            Assert.DoesNotContain("Before edit", Sheet(file, 1));
-            Assert.Contains("Before edit", Sheet(file, 2));
-        }
+        Assert.Contains("After edit", Sheet(writer.File, 1));
+        Assert.DoesNotContain("Before edit", Sheet(writer.File, 1));
+        Assert.Contains("Before edit", Sheet(writer.File, 2));
     }
 
     [Fact]

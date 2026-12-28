@@ -43,7 +43,7 @@ This section outlines the capabilities of the wallet service.
 - **User purge**: `UserDataService.PurgeUser` deletes all of a user's categories, transactions, update history and totals, and `ListUserIds` feeds the Console orphan report. Both are called only by the gateway.
 - **Graceful shutdown**: Safely drains active connections and closes database pools on OS signals.
 - **Transaction listing**: Filters by type, category and an optional start and/or end date (each applied on its own). `sort_by` (`created_at` or `updated_at`) and `sort_direction` (`asc` or `desc`) are optional; when they are absent or unspecified the list is ordered by `created_at` descending. When there are more rows, the response has a `next_cursor`; send it back as `after` to get the next page. Page numbers still work.
-- **Export**: Writes an `.xlsx` workbook (transactions plus edit history) for a date range of at most 366 days. `StreamTransactionsExport` sends it in chunks while it is being written; `ExportTransactions` returns it in one message and is kept for older gateways.
+- **Export**: Writes an `.xlsx` workbook (transactions plus edit history) for a date range of at most 366 days. `StreamTransactionsExport` sends it in chunks while it is being written, and a download the client cancels ends as `Cancelled`. The older `ExportTransactions` call is no longer implemented.
 - **Categories**: A category can always be renamed or given a new icon. Changing its type is refused while any transaction or edit-history row uses it. Deleting is refused while transactions use it, but allowed when only edit history refers to it; that history then shows "Deleted category".
 
 ## Database security

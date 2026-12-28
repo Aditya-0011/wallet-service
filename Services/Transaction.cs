@@ -249,22 +249,6 @@ public sealed partial class Finance
         };
     }
 
-    public override async Task<ExportTransactionsResponse> ExportTransactions(ExportTransactionsRequest request,
-        ServerCallContext context)
-    {
-        CheckExportRange(request);
-        using var cts = context.CreateTimeout(options);
-        using var memoryStream = new MemoryStream();
-        await WriteExport(memoryStream, request, cts.Token);
-
-        return new ExportTransactionsResponse
-        {
-            FileData = UnsafeByteOperations.UnsafeWrap(memoryStream.GetBuffer().AsMemory(0, (int)memoryStream.Length)),
-            FileName = ExportFileName(),
-            ContentType = ExportContentType
-        };
-    }
-
     public override async Task StreamTransactionsExport(ExportTransactionsRequest request,
         IServerStreamWriter<ExportTransactionsChunk> responseStream, ServerCallContext context)
     {
@@ -285,8 +269,17 @@ public sealed partial class Finance
             await responseStream.WriteAsync(chunk, cancellationToken);
         });
 
-        await WriteExport(stream, request, cts.Token);
-        await stream.SendPendingAsync(cts.Token);
+        try
+        {
+            await WriteExport(stream, request, cts.Token);
+            await stream.SendPendingAsync(cts.Token);
+        }
+        catch (Exception ex) when (ex is not RpcException && context.CancellationToken.IsCancellationRequested)
+        {
+            throw new RpcException(context.Deadline <= DateTime.UtcNow
+                ? new Status(StatusCode.DeadlineExceeded, "Export timed out")
+                : new Status(StatusCode.Cancelled, "Export cancelled"));
+        }
     }
 
     private static string ExportFileName() => $"transactions_export_{DateTime.UtcNow:yyyyMMdd_HHmmss}.xlsx";
