@@ -30,7 +30,9 @@ public abstract class WalletDatabase : IAsyncLifetime
     protected Finance Finance { get; private set; } = null!;
     protected User User { get; private set; } = null!;
     protected UserData UserData { get; private set; } = null!;
-    protected static ServerCallContext Context => new TestCallContext();
+    protected static ServerCallContext Context => new TestCallContext(TestContext.Current.CancellationToken);
+
+    protected static ServerCallContext CancelledBy(CancellationToken cancellation) => new TestCallContext(cancellation);
 
     public async ValueTask InitializeAsync()
     {
@@ -132,14 +134,14 @@ public abstract class WalletDatabase : IAsyncLifetime
         Assert.Equal(expected, error.StatusCode);
     }
 
-    private sealed class TestCallContext : ServerCallContext
+    private sealed class TestCallContext(CancellationToken cancellation) : ServerCallContext
     {
         protected override string MethodCore => "test";
         protected override string HostCore => "test";
         protected override string PeerCore => "test";
         protected override DateTime DeadlineCore => DateTime.MaxValue;
         protected override Metadata RequestHeadersCore { get; } = [];
-        protected override CancellationToken CancellationTokenCore => TestContext.Current.CancellationToken;
+        protected override CancellationToken CancellationTokenCore => cancellation;
         protected override Metadata ResponseTrailersCore { get; } = [];
         protected override Status StatusCore { get; set; }
         protected override WriteOptions? WriteOptionsCore { get; set; }

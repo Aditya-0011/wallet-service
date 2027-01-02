@@ -16,6 +16,7 @@ public sealed partial class Finance
 {
     private const string ExportContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     private static readonly TimeSpan MaxExportRange = TimeSpan.FromDays(366);
+    private static readonly TimeSpan CancellationGrace = TimeSpan.FromSeconds(1);
 
     public override async Task<GetTransactionsResponse> GetTransactions(GetTransactionsRequest request,
         ServerCallContext context)
@@ -266,7 +267,16 @@ public sealed partial class Finance
                 first = false;
             }
 
-            await responseStream.WriteAsync(chunk, cancellationToken);
+            try
+            {
+                await responseStream.WriteAsync(chunk, cancellationToken);
+            }
+            catch (InvalidOperationException)
+            {
+                await Task.Delay(CancellationGrace, context.CancellationToken)
+                    .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                throw;
+            }
         });
 
         try

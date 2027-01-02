@@ -292,11 +292,47 @@ public sealed class TransactionTests : WalletDatabase
         Assert.Equal(10001, Sheet(writer.File, 1).Split("<row").Length - 1);
     }
 
+    [Fact]
+    public async Task ExportReportsCancellationThatArrivesAfterTheResponseCloses()
+    {
+        using var stop = new CancellationTokenSource();
+        var writer = new ClosedWriter(() => stop.CancelAfter(50));
+
+        await ExpectStatus(StatusCode.Cancelled,
+            () => Finance.StreamTransactionsExport(AnyExport(), writer, CancelledBy(stop.Token)));
+    }
+
+    [Fact]
+    public async Task ExportWriteFailuresAreNotReportedAsCancellation() =>
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Finance.StreamTransactionsExport(AnyExport(), new ClosedWriter(() => { }), Context));
+
+    private static ExportTransactionsRequest AnyExport() => new()
+    {
+        UserId = 1,
+        StartDate = Timestamp.FromDateTime(DateTime.UtcNow.AddDays(-1)),
+        EndDate = Timestamp.FromDateTime(DateTime.UtcNow.AddDays(1))
+    };
+
     private static string Sheet(byte[] file, int number)
     {
         using var archive = new ZipArchive(new MemoryStream(file));
         using var reader = new StreamReader(archive.GetEntry($"xl/worksheets/sheet{number}.xml")!.Open());
         return reader.ReadToEnd();
+    }
+
+    private sealed class ClosedWriter(Action onWrite) : IServerStreamWriter<ExportTransactionsChunk>
+    {
+        public WriteOptions? WriteOptions { get; set; }
+
+        public Task WriteAsync(ExportTransactionsChunk message)
+        {
+            onWrite();
+            throw new InvalidOperationException("Writing is not allowed after writer was completed.");
+        }
+
+        public Task WriteAsync(ExportTransactionsChunk message, CancellationToken cancellationToken) =>
+            WriteAsync(message);
     }
 
     private sealed class ChunkWriter : IServerStreamWriter<ExportTransactionsChunk>
