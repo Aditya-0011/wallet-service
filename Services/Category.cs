@@ -1,10 +1,10 @@
-using Contracts.Wallet;
+using InfraCommon.Contracts.Wallet;
 using Dapper;
 using Grpc.Core;
 using Npgsql;
 using Wallet.Extensions;
 using Wallet.Models;
-using Contracts.Grpcx;
+using InfraCommon.Grpcx;
 
 namespace Wallet.Services;
 
@@ -27,7 +27,7 @@ public sealed partial class Finance(NpgsqlDataSource dataSource, ServiceOptions 
             new CommandDefinition(query, new { p_userId = request.UserId }, cancellationToken: cts.Token));
 
         var response = new GetCategoriesResponse();
-        response.Categories.AddRange(result.Select(x => new Contracts.Wallet.Category
+        response.Categories.AddRange(result.Select(x => new InfraCommon.Contracts.Wallet.Category
         {
             Id = x.Summary.Id,
             Name = x.Summary.Name,

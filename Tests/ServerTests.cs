@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
-using Contracts.Grpcx;
-using Contracts.Wallet;
+using InfraCommon.Grpcx;
+using InfraCommon.Contracts.Wallet;
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using Microsoft.AspNetCore.Builder;
@@ -99,6 +99,30 @@ public sealed class ServerTests : WalletDatabase
         Assert.All(logs.Statuses, x => Assert.True(x == StatusCode.OK || x == expected, $"logged {x}"));
     }
 
+    [Fact]
+    public async Task MetricsPortReportsTheVersion()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        Environment.SetEnvironmentVariable("APP_VERSION", "abc123");
+        try
+        {
+            var port = FreePort();
+            await using var app = await Start(port, cancellation);
+            using var http = new HttpClient();
+            var metrics = $"http://{Environment.GetEnvironmentVariable("METRICS_ADDR")}";
+
+            Assert.Equal("""{"version":"abc123"}""", await http.GetStringAsync($"{metrics}/version", cancellation));
+            Assert.Contains("dotnet_collection_count_total", await http.GetStringAsync($"{metrics}/metrics", cancellation));
+            using var missing = await http.GetAsync($"{metrics}/elsewhere", cancellation);
+            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+            await app.StopAsync(cancellation);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("APP_VERSION", null);
+        }
+    }
+
     private async Task<WebApplication> Start(int port, CancellationToken cancellation, ILoggerProvider? logs = null)
     {
         Environment.SetEnvironmentVariable("INTERNAL_BIND_IP", "127.0.0.1");
@@ -108,10 +132,11 @@ public sealed class ServerTests : WalletDatabase
 
         var builder = WebApplication.CreateBuilder();
         builder.AddGrpcxServer(port);
-        builder.AddGrpcMetrics();
+        var metrics = builder.AddGrpcMetrics();
         builder.Services.AddSingleton(Service);
         if (logs is not null) builder.Logging.AddProvider(logs);
         var app = builder.Build();
+        app.UseGrpcMetricsEndpoint(metrics);
         app.MapGrpcService<Wallet.Services.Finance>();
         await app.StartAsync(cancellation);
         return app;

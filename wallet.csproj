@@ -5,8 +5,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <DefaultItemExcludes>$(DefaultItemExcludes);Tests/**</DefaultItemExcludes>
-    <LocalContractsProject>$(MSBuildThisFileDirectory)../../Contracts/contracts/csharp/Contracts.csproj</LocalContractsProject>
-    <UseLocalContracts Condition="'$(UseLocalContracts)' == '' and '$(CI)' != 'true' and Exists('$(LocalContractsProject)')">true</UseLocalContracts>
+    <LocalInfraCommonProject>$(MSBuildThisFileDirectory)../../Infra-Common/InfraCommon.csproj</LocalInfraCommonProject>
+    <UseLocalInfraCommon Condition="'$(UseLocalInfraCommon)' == '' and '$(CI)' != 'true' and Exists('$(LocalInfraCommonProject)')">true</UseLocalInfraCommon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -23,12 +23,12 @@
     <PackageReference Include="SpreadCheetah" Version="1.29.0" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(UseLocalContracts)' == 'true'">
-    <ProjectReference Include="$(LocalContractsProject)" />
+  <ItemGroup Condition="'$(UseLocalInfraCommon)' == 'true'">
+    <ProjectReference Include="$(LocalInfraCommonProject)" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(UseLocalContracts)' != 'true'">
-    <PackageReference Include="Contracts" Version="1.0.101" />
+  <ItemGroup Condition="'$(UseLocalInfraCommon)' != 'true'">
+    <PackageReference Include="InfraCommon" Version="1.0.103" />
   </ItemGroup>
 
 </Project>

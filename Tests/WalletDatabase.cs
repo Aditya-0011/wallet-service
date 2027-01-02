@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Net;
-using Contracts.Grpcx;
-using Contracts.Wallet;
+using InfraCommon.Grpcx;
+using InfraCommon.Contracts.Wallet;
 using Dapper;
 using Grpc.Core;
 using Microsoft.Extensions.DependencyInjection;

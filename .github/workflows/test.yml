@@ -56,7 +56,7 @@ jobs:
                 <package pattern="*" />
               </packageSource>
               <packageSource key="github">
-                <package pattern="Contracts" />
+                <package pattern="InfraCommon" />
               </packageSource>
             </packageSourceMapping>
             <packageSourceCredentials>

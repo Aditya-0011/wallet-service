@@ -1,4 +1,4 @@
-using Contracts.Grpcx;
+using InfraCommon.Grpcx;
 using Wallet.Db;
 using Wallet.Observability;
 using Wallet.Services;

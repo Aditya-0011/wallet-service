@@ -1,10 +1,10 @@
-using Contracts.Wallet;
+using InfraCommon.Contracts.Wallet;
 using Dapper;
 using Grpc.Core;
 using Npgsql;
 using Wallet.Extensions;
 using Wallet.Models;
-using Contracts.Grpcx;
+using InfraCommon.Grpcx;
 
 namespace Wallet.Services;
 

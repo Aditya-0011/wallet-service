@@ -4,10 +4,10 @@ using Google.Protobuf;
 using Dapper;
 using Npgsql;
 using SpreadCheetah;
-using Contracts.Wallet;
+using InfraCommon.Contracts.Wallet;
 using Wallet.Extensions;
 using Wallet.Models;
-using Contracts.Grpcx;
+using InfraCommon.Grpcx;
 using Wallet.Utils;
 
 namespace Wallet.Services;
@@ -103,14 +103,14 @@ public sealed partial class Finance
             };
         }
 
-        response.Transactions.AddRange(rows.Select(x => new Contracts.Wallet.Transaction
+        response.Transactions.AddRange(rows.Select(x => new InfraCommon.Contracts.Wallet.Transaction
         {
             Id = x.Id,
             Description = x.Description,
             Amount = x.Amount.ToGrpcDecimal(),
             CreatedAt = x.CreatedAt.ToGrpcTimestamp(),
             UpdatedAt = x.UpdatedAt.ToGrpcTimestamp(),
-            Category = new Contracts.Wallet.CategorySummary
+            Category = new InfraCommon.Contracts.Wallet.CategorySummary
             {
                 Id = x.Category.Id,
                 Name = x.Category.Name,
@@ -158,17 +158,17 @@ public sealed partial class Finance
 
         GetTransactionsUpdateHistoryResponse response = new();
         response.History.AddRange(result.Select(x =>
-            new Contracts.Wallet.TransactionsUpdateHistory
+            new InfraCommon.Contracts.Wallet.TransactionsUpdateHistory
             {
                 Id = x.Id,
-                PreviousCategory = new Contracts.Wallet.CategorySummary
+                PreviousCategory = new InfraCommon.Contracts.Wallet.CategorySummary
                 {
                     Id = x.PreviousCategory.Id,
                     Name = x.PreviousCategory.Name,
                     Icon = x.PreviousCategory.Icon,
                     Type = x.PreviousCategory.Type
                 },
-                CurrentCategory = new Contracts.Wallet.CategorySummary
+                CurrentCategory = new InfraCommon.Contracts.Wallet.CategorySummary
                 {
                     Id = x.CurrentCategory.Id,
                     Name = x.CurrentCategory.Name,

@@ -1,5 +1,5 @@
-using Contracts.Grpcx;
-using Contracts.Wallet;
+using InfraCommon.Grpcx;
+using InfraCommon.Contracts.Wallet;
 using Google.Protobuf;
 
 namespace Wallet.Validation;

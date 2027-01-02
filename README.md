@@ -27,7 +27,7 @@ This section explains the technologies and physical layout of the wallet service
 - `Extensions/`: Date and decimal helpers
 - `Utils/`: Stream that sends exports in 64 KB chunks
 - `Observability/`: Prometheus gRPC interceptor and the loopback `/metrics` endpoint
-- `Validation/`: Category request validation (plugged into `Contracts.Grpcx`, which provides server setup, interceptors and health checks)
+- `Validation/`: Category request validation (plugged into `InfraCommon.Grpcx`, which provides server setup, interceptors and health checks)
 - `Sql/`: Schema definitions, stored procedures, and role grants
 - `Tests/`: Integration tests for the stored functions and handlers (xUnit), left out of the service build and the container image
 - `Program.cs`: Application entrypoint and dependency wiring
@@ -123,4 +123,4 @@ Never point them at a real database. Without the variable they are skipped.
 
 The deploy workflow first runs the tests (`.github/workflows/test.yml`) against a fresh PostgreSQL 18 and stops if they fail. They don't run on pushes.
 
-The service is containerized and deployed by a manually triggered GitHub Actions workflow (`.github/workflows/main.yml`, `workflow_dispatch`), which builds the image and runs it with Podman on the applications box. The deploy step checks the box's SSH host key against the `VM_SSH_FINGERPRINT` repository secret (the SHA256 fingerprint `ssh-keygen -lf` prints for the box's ECDSA host key, or RSA, then Ed25519, if it has none) and also needs `VM_IP`, `VM_USER`, `VM_KEY` and `PAT_TOKEN`. The container runs with `--restart always`, so the rootless `podman-restart` user service brings it back after a reboot. That needs a one-time setup on the box: `sudo loginctl enable-linger <user>` and `systemctl --user enable --now podman-restart.service`.
+The service is containerized and deployed by a manually triggered GitHub Actions workflow (`.github/workflows/main.yml`, `workflow_dispatch`), which builds the image and runs it with Podman on the applications box. The deploy step asks [SIDS](https://github.com/Aditya-0011/SIDS) on the server to start the new image, using a token GitHub creates for that run, so there are no deploy secrets. SIDS checks that `/version` reports the new commit and puts the old container back if it doesn't. To go back to an older version, run the workflow with its full commit in the version field. The container runs with `--restart always`, so the rootless `podman-restart` user service brings it back after a reboot. That needs a one-time setup on the box: `sudo loginctl enable-linger <user>` and `systemctl --user enable --now podman-restart.service`.

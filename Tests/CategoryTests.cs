@@ -1,4 +1,4 @@
-using Contracts.Wallet;
+using InfraCommon.Contracts.Wallet;
 using Grpc.Core;
 using Xunit;
 

@@ -1,5 +1,5 @@
 using System.IO.Compression;
-using Contracts.Wallet;
+using InfraCommon.Contracts.Wallet;
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using Wallet.Extensions;

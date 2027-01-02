@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Text.Json;
 using Grpc.Core;
 using Grpc.Core.Interceptors;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -69,6 +70,8 @@ public static class GrpcMetrics
     public static IApplicationBuilder UseGrpcMetricsEndpoint(this WebApplication app, MetricsOptions options)
     {
         var port = options.Endpoint.Port;
+        var version = Environment.GetEnvironmentVariable("APP_VERSION") is { Length: > 0 } value ? value : "dev";
+        var versionJson = $"{{\"version\":\"{JsonEncodedText.Encode(version)}\"}}";
         return app.MapWhen(
             context => context.Connection.LocalPort == port,
             branch =>
@@ -76,6 +79,12 @@ public static class GrpcMetrics
                 branch.UseMetricServer(url: "/metrics");
                 branch.Run(context =>
                 {
+                    if (context.Request.Path == "/version" && HttpMethods.IsGet(context.Request.Method))
+                    {
+                        context.Response.ContentType = "application/json";
+                        return context.Response.WriteAsync(versionJson, context.RequestAborted);
+                    }
+
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
                     return Task.CompletedTask;
                 });

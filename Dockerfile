@@ -34,6 +34,9 @@ COPY --from=build /app/publish .
 
 ENV DOTNET_EnableDiagnostics=0
 
+ARG VERSION=dev
+ENV APP_VERSION=$VERSION
+
 USER $APP_UID
 
 EXPOSE 7297
